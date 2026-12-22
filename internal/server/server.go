@@ -26,6 +26,7 @@ type Server struct {
 	sshConfig        *ssh.ServerConfig
 	domain           string
 	caddyAdminURL    string
+	caddyMu          sync.Mutex // serializes all Caddy Admin API mutations
 
 	// Abuse protection
 	abuseTracker *AbuseTracker

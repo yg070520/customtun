@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// caddyHTTPClient is used for all Caddy Admin API requests. A timeout prevents
+// a stuck admin endpoint from holding caddyMu forever.
+var caddyHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 type caddyRoute struct {
 	ID       string        `json:"@id"`
 	Match    []caddyMatch  `json:"match"`
@@ -44,6 +48,13 @@ type caddyTLS struct {
 // The route proxies traffic from `domain` to `backendAddr` (e.g. 127.0.0.1:xxxxx).
 // scheme should be "http" or "https"; when "https", a TLS transport is added.
 func (s *Server) registerCaddyRoute(subdomain, domain, backendAddr, scheme string) error {
+	// Caddy resolves @id paths to array indices before applying a mutation.
+	// Concurrent admin requests can therefore act on stale indices and delete
+	// unrelated routes. Serialize every mutation and wait for the full HTTP
+	// response before allowing the next one.
+	s.caddyMu.Lock()
+	defer s.caddyMu.Unlock()
+
 	handle := caddyHandle{
 		Handler:   "reverse_proxy",
 		Upstreams: []caddyUpstream{{Dial: backendAddr}},
@@ -73,7 +84,7 @@ func (s *Server) registerCaddyRoute(subdomain, domain, backendAddr, scheme strin
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := caddyHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy API unreachable: %w", err)
 	}
@@ -125,22 +136,34 @@ func probeScheme(addr string) string {
 
 // removeCaddyRoute removes a previously registered Caddy route by its @id.
 func (s *Server) removeCaddyRoute(subdomain string) error {
+	// See registerCaddyRoute: serialize all mutations so Caddy never has to
+	// handle two concurrent deletions whose @id -> index lookups can conflict.
+	s.caddyMu.Lock()
+	defer s.caddyMu.Unlock()
+
 	url := s.caddyAdminURL + "/id/tunnel-" + subdomain
 	req, err := http.NewRequest("DELETE", url, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := caddyHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("caddy API unreachable: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		// The route is already gone, which satisfies the caller's intent.
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
 		return fmt.Errorf("caddy returned status %d: %s", resp.StatusCode, string(respBody))
 	}
 
+	_, _ = io.Copy(io.Discard, resp.Body)
 	return nil
 }
