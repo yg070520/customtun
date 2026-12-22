@@ -22,6 +22,9 @@ const (
 
 	// Shutdown timeout
 	ShutdownTimeout = 10 * time.Second
+
+	// How often to verify that active tunnel routes still exist in Caddy
+	CaddyReconcileInterval = 60 * time.Second
 )
 
 // Config holds runtime configuration loaded from environment

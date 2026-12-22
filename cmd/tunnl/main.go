@@ -6,21 +6,25 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
+	"tunnl.gg/internal/config"
 	"tunnl.gg/internal/server"
 )
 
 func main() {
 	cfg := struct {
-		SSHAddr       string
-		HostKeyPath   string
-		Domain        string
-		CaddyAdminURL string
+		SSHAddr                string
+		HostKeyPath            string
+		Domain                 string
+		CaddyAdminURL          string
+		CaddyReconcileInterval time.Duration
 	}{
-		SSHAddr:       ":8888",
-		HostKeyPath:   "/host_key",
-		Domain:        "jatus.top",
-		CaddyAdminURL: "http://localhost:2019",
+		SSHAddr:                ":8888",
+		HostKeyPath:            "/host_key",
+		Domain:                 "jatus.top",
+		CaddyAdminURL:          "http://localhost:2019",
+		CaddyReconcileInterval: config.CaddyReconcileInterval,
 	}
 
 	if v := os.Getenv("SSH_ADDR"); v != "" {
@@ -35,11 +39,19 @@ func main() {
 	if v := os.Getenv("CADDY_ADMIN_URL"); v != "" {
 		cfg.CaddyAdminURL = v
 	}
+	if v := os.Getenv("CADDY_RECONCILE_INTERVAL"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			cfg.CaddyReconcileInterval = d
+		} else {
+			log.Printf("Invalid CADDY_RECONCILE_INTERVAL %q, using default %v", v, cfg.CaddyReconcileInterval)
+		}
+	}
 
 	srv, err := server.New(cfg.HostKeyPath, cfg.Domain, cfg.CaddyAdminURL)
 	if err != nil {
 		log.Fatalf("Failed to create server:xxxx %v", err)
 	}
+	srv.StartCaddyReconciler(cfg.CaddyReconcileInterval)
 
 	// Start SSH server
 	sshListener, err := net.Listen("tcp", cfg.SSHAddr)

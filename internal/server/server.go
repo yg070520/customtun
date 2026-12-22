@@ -27,6 +27,9 @@ type Server struct {
 	domain           string
 	caddyAdminURL    string
 	caddyMu          sync.Mutex // serializes all Caddy Admin API mutations
+	activeRoutes     map[string]caddyRouteSpec
+	reconcileStop    chan struct{}
+	reconcileDone    chan struct{}
 
 	// Abuse protection
 	abuseTracker *AbuseTracker
@@ -38,6 +41,7 @@ func New(hostKeyPath string, domain string, caddyAdminURL string) (*Server, erro
 		activeSubdomains: make(map[string]string),
 		ipConnections:    make(map[string]int),
 		sshConns:         make(map[string][]*ssh.ServerConn),
+		activeRoutes:     make(map[string]caddyRouteSpec),
 		abuseTracker:     NewAbuseTracker(),
 		domain:           domain,
 		caddyAdminURL:    caddyAdminURL,
@@ -234,4 +238,8 @@ func (s *Server) CloseAllForIP(ip string) int {
 // Stop gracefully stops the server's background goroutines
 func (s *Server) Stop() {
 	s.abuseTracker.Stop()
+	if s.reconcileStop != nil {
+		close(s.reconcileStop)
+		<-s.reconcileDone
+	}
 }

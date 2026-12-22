@@ -148,6 +148,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 		if s.IsSubdomainTaken(sub) {
 			log.Printf("Force takeover of subdomain (in-memory): %s", sub)
 			s.ForceReleaseSubdomain(sub)
+			s.DeleteRouteSpec(sub)
 		}
 
 		// Always try to remove old Caddy route
@@ -157,6 +158,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 		s.AddSubdomain(sub, sessionID)
 		defer func() {
 			if s.RemoveSubdomain(sub, sessionID) {
+				s.DeleteRouteSpec(sub)
 				if err := s.removeCaddyRoute(sub); err != nil {
 					log.Printf("Failed to remove Caddy route for %s: %v", sub, err)
 				}
@@ -167,7 +169,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 		listenerAddr := tunnelListener.Addr().String()
 
 		log.Printf("Registering Caddy route: %s -> %s", domain, listenerAddr)
-		if err := s.registerCaddyRoute(sub, domain, listenerAddr, "http"); err != nil {
+		if err := s.registerTunnelRoute(sub, domain, listenerAddr, "http", sshConn); err != nil {
 			log.Printf("Failed to register Caddy route for %s: %v", sub, err)
 			return
 		}
@@ -190,8 +192,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 		scheme := probeScheme(listenerAddr)
 		log.Printf("Backend scheme detected for %s: %s", domain, scheme)
 		if scheme == "https" {
-			_ = s.removeCaddyRoute(sub)
-			if err := s.registerCaddyRoute(sub, domain, listenerAddr, "https"); err != nil {
+			if err := s.replaceTunnelRoute(sub, domain, listenerAddr, "https", sshConn); err != nil {
 				log.Printf("Failed to re-register Caddy route with TLS for %s: %v", sub, err)
 			} else {
 				log.Printf("Caddy route updated with TLS transport for %s", domain)
@@ -301,6 +302,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 	s.AddSubdomain(sub, sessionID)
 	defer func() {
 		if s.RemoveSubdomain(sub, sessionID) {
+			s.DeleteRouteSpec(sub)
 			if err := s.removeCaddyRoute(sub); err != nil {
 				log.Printf("Failed to remove Caddy route for %s: %v", sub, err)
 			}
@@ -312,7 +314,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 
 	// Register route with Caddy (initially HTTP; will be updated if HTTPS detected)
 	log.Printf("Registering Caddy route: %s -> %s", domain, listenerAddr)
-	if err := s.registerCaddyRoute(sub, domain, listenerAddr, "http"); err != nil {
+	if err := s.registerTunnelRoute(sub, domain, listenerAddr, "http", sshConn); err != nil {
 		log.Printf("Failed to register Caddy route for %s: %v", sub, err)
 		fmt.Fprintf(channel, ansiRed+"  Failed to register route: %s"+ansiReset+"\r\n", err)
 		return
@@ -349,8 +351,7 @@ func (s *Server) HandleSSHConnection(conn net.Conn) {
 	scheme := probeScheme(listenerAddr)
 	log.Printf("Backend scheme detected for %s: %s", domain, scheme)
 	if scheme == "https" {
-		_ = s.removeCaddyRoute(sub)
-		if err := s.registerCaddyRoute(sub, domain, listenerAddr, "https"); err != nil {
+		if err := s.replaceTunnelRoute(sub, domain, listenerAddr, "https", sshConn); err != nil {
 			log.Printf("Failed to re-register Caddy route with TLS for %s: %v", sub, err)
 		} else {
 			log.Printf("Caddy route updated with TLS transport for %s", domain)

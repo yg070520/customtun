@@ -115,6 +115,7 @@ go build -o customtun cmd/tunnl/main.go
 | `HOST_KEY_PATH` | `host_key` | SSH Host Key 路径（首次运行自动生成） |
 | `DOMAIN` | `jatus.top` | 服务域名 |
 | `CADDY_ADMIN_URL` | `http://localhost:2019` | Caddy Admin API 地址 |
+| `CADDY_RECONCILE_INTERVAL` | `60s` | 检查活跃隧道路由的间隔；缺失或不匹配时断开客户端，交由 autossh 重连重建 |
 
 ## 项目结构
 
