@@ -280,7 +280,16 @@ func (s *Server) caddyReconcileLoop(interval time.Duration) {
 // table. It never mutates Caddy; an unhealthy tunnel is disconnected instead so
 // its client can reconnect and register the route again.
 func (s *Server) reconcileCaddyRoutes() {
-	for _, spec := range s.findUnhealthyRoutes() {
+	checked, unhealthy, err := s.findUnhealthyRoutes()
+	if checked == 0 {
+		return
+	}
+	if err != nil {
+		log.Printf("Caddy reconcile: checked %d active route(s), failed to read routes: %v", checked, err)
+		return
+	}
+
+	for _, spec := range unhealthy {
 		log.Printf("Caddy reconcile: route for %s is missing or stale; disconnecting client", spec.Domain)
 		if spec.Conn != nil {
 			if err := spec.Conn.Close(); err != nil {
@@ -288,9 +297,15 @@ func (s *Server) reconcileCaddyRoutes() {
 			}
 		}
 	}
+
+	if len(unhealthy) == 0 {
+		log.Printf("Caddy reconcile: checked %d active route(s), all healthy", checked)
+		return
+	}
+	log.Printf("Caddy reconcile: checked %d active route(s), disconnecting %d unhealthy route(s)", checked, len(unhealthy))
 }
 
-func (s *Server) findUnhealthyRoutes() []caddyRouteSpec {
+func (s *Server) findUnhealthyRoutes() (int, []caddyRouteSpec, error) {
 	s.caddyMu.Lock()
 	defer s.caddyMu.Unlock()
 
@@ -303,13 +318,12 @@ func (s *Server) findUnhealthyRoutes() []caddyRouteSpec {
 
 	// No active tunnels: avoid touching the admin API at all.
 	if len(specs) == 0 {
-		return nil
+		return 0, nil, nil
 	}
 
 	routes, err := s.getCaddyRoutesLocked()
 	if err != nil {
-		log.Printf("Caddy reconcile: failed to read routes: %v", err)
-		return nil
+		return len(specs), nil, err
 	}
 
 	existing := make(map[string]caddyRoute, len(routes))
@@ -328,7 +342,7 @@ func (s *Server) findUnhealthyRoutes() []caddyRouteSpec {
 		}
 		unhealthy = append(unhealthy, spec)
 	}
-	return unhealthy
+	return len(specs), unhealthy, nil
 }
 
 // getCaddyRoutesLocked reads the current srv0 routes while holding caddyMu.

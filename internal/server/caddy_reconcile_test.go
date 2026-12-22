@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -177,6 +180,49 @@ func TestCaddyReconcilerSkipsAdminAPIWithoutActiveTunnels(t *testing.T) {
 
 	if got := requests.Load(); got != 0 {
 		t.Fatalf("expected no admin API requests without active tunnels, got %d", got)
+	}
+}
+
+func TestCaddyReconcilerLogsHealthyCheck(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]caddyRoute{{
+			ID:    "tunnel-app",
+			Match: []caddyMatch{{Host: []string{"app.jatus.top"}}},
+			Handle: []caddyHandle{{
+				Handler:   "reverse_proxy",
+				Upstreams: []caddyUpstream{{Dial: "127.0.0.1:18000"}},
+			}},
+		}})
+	}))
+	defer ts.Close()
+
+	s := &Server{
+		caddyAdminURL: ts.URL,
+		activeRoutes: map[string]caddyRouteSpec{
+			"app": {
+				Subdomain:   "app",
+				Domain:      "app.jatus.top",
+				BackendAddr: "127.0.0.1:18000",
+				Scheme:      "http",
+				Conn:        newTrackingCloser(),
+			},
+		},
+	}
+
+	var output bytes.Buffer
+	oldWriter := log.Writer()
+	oldFlags := log.Flags()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	defer func() {
+		log.SetOutput(oldWriter)
+		log.SetFlags(oldFlags)
+	}()
+
+	s.reconcileCaddyRoutes()
+
+	if got := output.String(); !strings.Contains(got, "checked 1 active route(s), all healthy") {
+		t.Fatalf("expected healthy check summary in logs, got %q", got)
 	}
 }
 
